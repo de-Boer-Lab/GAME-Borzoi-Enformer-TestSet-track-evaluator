@@ -1,13 +1,11 @@
 # evaluator_data/
 
 
-This directory contains the script and intermediary files needed to create the sequence file: `enformer_borzoi_test_seqs.parquet'`
+This directory contains the source BED files and the script (`sequence_design.py`) used to create the sequence file `enformer_borzoi_test_seqs.parquet`. The parquet itself is not stored here.
 
-These are the only files required to run the pre-built container and can be downloaded from Zenodo (LINK):
-- `enformer_borzoi_test_seqs.parquet` — genomic sequences for each test region
-- `ENCFF972GVB.bigWig` — measured K562 DNase-seq signal (can be downloaded from here: https://www.encodeproject.org/experiments/ENCSR000EKS/)
-
-The remaining files are included so you can follow along with how the input parquet was generated from scratch (see `sequence_design.py`).
+Only two files are required to run the pre-built container, and neither is stored in this repository (download them from Hugging Face, see the top-level README):
+- `enformer_borzoi_test_seqs.parquet` — genomic sequences for each of the 13 test regions
+- `ENCFF972GVB.bigWig` — measured K562 DNase-seq signal (originally from ENCODE: https://www.encodeproject.org/experiments/ENCSR000EKS/)
 
 ---
 
@@ -15,17 +13,19 @@ The remaining files are included so you can follow along with how the input parq
 
 ```
 evaluator_data/
-├── enformer_borzoi_test_seqs.parquet         # ← Required to run evaluator
-├── ENCFF972GVB.bigWig                         # ← Required to run evaluator
-├── enformer_human_hg38_sequences.bed          # Enformer train/test/val BED file (hg38)
-├── sequences_human_borzoi.bed                 # Borzoi train/test/val BED file (hg38)
-├── enformer_human_hg38_sequences_test196kb.bed         # Enformer test regions extended to 196kb
-├── enformer_human_hg38_sequences_test196kb_sorted.bed  # Sorted
-├── enformer_human_hg38_sequences_test196kb_merged.bed  # Merged (85 regions)
-├── sequences_human_borzoi_test.bed            # Borzoi test regions (fold3)
-├── sequences_human_borzoi_test_sorted.bed     # Sorted
-├── sequences_human_borzoi_test_merged.bed     # Merged (46 regions)
-└── enformer_borzoi_test_merged.bed            # Intersection of Enformer and Borzoi test regions
+├── README.md
+├── sequence_design.py                         # [in repo] Script used to build the parquet
+├── enformer_human_hg38_sequences.bed          # [in repo] Enformer train/test/val BED file (hg38)
+├── sequences_human_borzoi.bed                 # [in repo] Borzoi train/test/val BED file (hg38)
+├── enformer_borzoi_test_seqs.parquet          # [download] Required to run the Evaluator
+├── ENCFF972GVB.bigWig                         # [download] Required to run the Evaluator
+├── enformer_human_hg38_sequences_test196kb.bed         # [generated] Enformer test regions extended to 196,608 bp
+├── enformer_human_hg38_sequences_test196kb_sorted.bed  # [generated] Sorted
+├── enformer_human_hg38_sequences_test196kb_merged.bed  # [generated] Merged (85 regions)
+├── sequences_human_borzoi_test.bed            # [generated] Borzoi test regions (fold3)
+├── sequences_human_borzoi_test_sorted.bed     # [generated] Sorted
+├── sequences_human_borzoi_test_merged.bed     # [generated] Merged (46 regions)
+└── enformer_borzoi_test_merged.bed            # [generated] Intersection of Enformer and Borzoi test regions (13 regions)
 ```
 
 ---
@@ -41,7 +41,7 @@ The input parquet is produced by `sequence_design.py` in three steps.
 `filter_borzoi_bed()` keeps only `fold3` entries from the Borzoi BED file (fold 3 is the Borzoi test set).
 
 ```bash
-python sequence_design.py  # run Steps 1 only
+python sequence_design.py  # runs Step 1 only
 ```
 
 ### Step 2 — Sort, merge, and intersect with bedtools

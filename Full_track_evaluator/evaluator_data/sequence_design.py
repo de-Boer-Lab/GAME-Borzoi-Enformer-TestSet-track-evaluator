@@ -1,115 +1,137 @@
-#Dec 11th
+"""
+sequence_design.py -- build `enformer_borzoi_test_seqs.parquet` for the Full Track Evaluator.
+ 
+This Evaluator benchmarks track predictions on the genomic regions that are held out
+as TEST data by BOTH Enformer and Borzoi, so that neither of these models has seen
+them during training.
+ 
+The pipeline runs in three steps. Steps 1 and 3 are in this file; step 2 is bedtools
+on the command line (see evaluator_data/README.md for details).
+ 
+    Step 1  filter_enformer_bed()   Enformer BED -> test regions, extended to 196,608 bp
+            filter_borzoi_bed()     Borzoi BED   -> fold3 (Borzoi's test set)
+    Step 2  bedtools sort | merge on each, then bedtools intersect of the two
+            -> enformer_borzoi_test_merged.bed  (13 regions;)
+    Step 3  pull_sequences_from_bed()  fetch hg38 sequence per region -> parquet
+ 
+COORDINATE CONVENTION
+    Every coordinate here is 0-based, half-open [start, end): the region covers
+    start .. end-1 and its length is end - start.
+    This is BED's native convention and matches pysam's FastaFile.fetch() and
+    pyBigWig's values().
+ 
+    Regions range from ~9.7 kb to ~23 Mb.
+    Variable length is intentional: it exercises how Predictors handle sequences
+    longer or shorter than their native input size. A Predictor that cannot accept a
+    given length is expected to return `prediction_request_failed` per the GAME spec.
+
+
+# REQUIREMENTS
+#     Run on a machine with:
+#       - pandas, pyarrow (the parquet write pins engine='pyarrow')
+#       - pysam, and an indexed hg38 FASTA at the path in pull_sequences_from_bed()
+#       - bedtools on PATH for step 2
+#     Input BED files and all output paths are hardcoded below and will need
+#     updating for a different location.
+"""
 import pandas as pd
-
-#import pyfaidx
 import pysam
-import random
-import numpy as np
-random.seed(10)
-# from Bio import SeqIO
-# from Bio.Seq import Seq
-
-##Load in .bed files for Enformer and keep test set regions only and extend to 196,608
-# input_bed = "/scratch/st-cdeboer-1/iluthra/game_apis/RestAPI/new_game_dev/Evaluators/Full_track_evaluator/evaluator_data/enformer_human_hg38_sequences.bed"
-# output_bed = "/scratch/st-cdeboer-1/iluthra/game_apis/RestAPI/new_game_dev/Evaluators/Full_track_evaluator/evaluator_data/enformer_human_hg38_sequences_test196kb.bed"
-# EXTEND = 32768
-# with open(input_bed) as infile, open(output_bed, "w") as outfile:
-#     for line in infile:
-#         if line.strip() == "" or line.startswith("#"):
-#             continue
-
-#         fields = line.strip().split("\t")
-#         if len(fields) < 4:
-#             continue
-
-#         chrom, start, end, label = fields[:4]
-
-#         # Keep only test entries
-#         if label != "test":
-#             continue
-
-#         start = int(start)
-#         end = int(end)
-
-#         # Extend each side by 32,768 bp
-#         new_start = start - EXTEND
-#         new_end = end + EXTEND
-
-#         # Write out updated BED line (preserve extra columns if they exist)
-#         new_fields = [chrom, str(new_start), str(new_end), label] + fields[4:]
-#         outfile.write("\t".join(new_fields) + "\n")
 
 
-# ##Load in .bed files for Borzoi and keep test set regions only
-# input_bed = "/scratch/st-cdeboer-1/iluthra/game_apis/RestAPI/new_game_dev/Evaluators/Full_track_evaluator/evaluator_data/sequences_human_borzoi.bed"
-# output_bed = "//scratch/st-cdeboer-1/iluthra/game_apis/RestAPI/new_game_dev/Evaluators/Full_track_evaluator/evaluator_data/sequences_human_borzoi_test.bed"
+def filter_enformer_bed():
+    #Load in .bed files for Enformer and keep test set regions only and extend to 196,608 (Enformer input length)
+    input_bed = "/scratch/st-cdeboer-1/iluthra/game_apis/RestAPI/new_game_dev/Evaluators/Full_track_evaluator/evaluator_data/enformer_human_hg38_sequences.bed"
+    output_bed = "/scratch/st-cdeboer-1/iluthra/game_apis/RestAPI/new_game_dev/Evaluators/Full_track_evaluator/evaluator_data/enformer_human_hg38_sequences_test196kb.bed"
+    EXTEND = 32768
+    with open(input_bed) as infile, open(output_bed, "w") as outfile:
+        for line in infile:
+            if line.strip() == "" or line.startswith("#"):
+                continue
 
-# with open(input_bed) as infile, open(output_bed, "w") as outfile:
-#     for line in infile:
-#         if line.strip() == "" or line.startswith("#"):
-#             continue
+            fields = line.strip().split("\t")
+            if len(fields) < 4:
+                continue
 
-#         fields = line.strip().split("\t")
+            chrom, start, end, label = fields[:4]
 
-#         # Check if there is a 4th column and it's equal to "fold3"
-#         if len(fields) >= 4 and fields[3] == "fold3":
-#             outfile.write(line)
+            # Keep only test entries
+            if label != "test":
+                continue
 
+            start = int(start)
+            end = int(end)
 
-fasta_path = "/arc/project/st-cdeboer-1/iluthra/hg38.fa"
-genome = pysam.FastaFile(fasta_path)
-regions= pd.read_csv("/scratch/st-cdeboer-1/iluthra/game_apis/RestAPI/new_game_dev/Evaluators/Full_track_evaluator/evaluator_data/enformer_borzoi_test_merged.bed", sep="\t", header=None, names=["chrom", "start", "end"])
+            # Extend each side by 32,768 bp
+            new_start = start - EXTEND
+            new_end = end + EXTEND
 
-sequences = []
-for i in range(0,len(regions)):
-    chrom_current = regions['chrom'].iloc[i]
-    start_current = regions['start'].iloc[i]
-    end_current =regions['end'].iloc[i]
-    seq = genome.fetch(chrom_current, start_current,  end_current)
-    seq = seq.upper()
-    print(len(seq))
-    sequences.append(seq)
+            # Write out updated BED line (preserve extra columns if they exist)
+            new_fields = [chrom, str(new_start), str(new_end), label] + fields[4:]
+            outfile.write("\t".join(new_fields) + "\n")
 
-regions['sequence'] = sequences
-regions["region"] = regions["chrom"] + ":" + regions["start"].astype(str) + "-" + regions["end"].astype(str)
+def filter_borzoi_bed():
 
-print(regions)
+    ##Load in .bed files for Borzoi and keep test set regions only
+    input_bed = "/scratch/st-cdeboer-1/iluthra/game_apis/RestAPI/new_game_dev/Evaluators/Full_track_evaluator/evaluator_data/sequences_human_borzoi.bed"
+    output_bed = "/scratch/st-cdeboer-1/iluthra/game_apis/RestAPI/new_game_dev/Evaluators/Full_track_evaluator/evaluator_data/sequences_human_borzoi_test.bed"
 
-regions.to_parquet("/scratch/st-cdeboer-1/iluthra/game_apis/RestAPI/new_game_dev/Evaluators/Full_track_evaluator/evaluator_data/enformer_borzoi_test_seqs.parquet", engine='pyarrow', compression='snappy')
+    with open(input_bed) as infile, open(output_bed, "w") as outfile:
+        for line in infile:
+            if line.strip() == "" or line.startswith("#"):
+                continue
 
+            fields = line.strip().split("\t")
 
-# import pyBigWig
-
-# bigwig_file = pyBigWig.open("/scratch/st-cdeboer-1/iluthra/game_apis/RestAPI/Full_track_evaluator/evaluator_data/ENCFF972GVB.bigWig")
-
-# chrom = "chr8"
-# chrom_length = 620000 # GRCh38 length
-# #split chromosome into 100kb bins
-# segment_size = 150_000
-
-# # Build sequence_coordinates as a flat dict
-# sequence_coordinates = {}
-# for i, start in enumerate(range(0, chrom_length, segment_size), 1):
-#     end = min(start + segment_size, chrom_length)
-
-#     key = f"seq{i}_{chrom}_{start}_{end}"
-#     sequence_coordinates[key] = [chrom, start, end]
-
-# #print(sequence_coordinates)
+            # Check if there is a 4th column and it's equal to "fold3"
+            #Fold 3 is the borzoi test set
+            if len(fields) >= 4 and fields[3] == "fold3":
+                outfile.write(line)
 
 
+def pull_sequences_from_bed():
+    fasta_path = "/arc/project/st-cdeboer-1/iluthra/hg38.fa"
+    genome = pysam.FastaFile(fasta_path)
+    regions= pd.read_csv("/scratch/st-cdeboer-1/iluthra/game_apis/RestAPI/new_game_dev/Evaluators/Full_track_evaluator/evaluator_data/enformer_borzoi_test_merged.bed", sep="\t", header=None, names=["chrom", "start", "end"])
 
-# sequence_measurement_dataframe = pd.DataFrame(columns = ['seq_id','sequence', 'measurements'])
+    sequences = []
+    for i in range(0,len(regions)):
+        chrom_current = regions['chrom'].iloc[i]
+        start_current = regions['start'].iloc[i]
+        end_current =regions['end'].iloc[i]
+        seq = genome.fetch(chrom_current, start_current,  end_current)
+        seq = seq.upper()
+        print(len(seq))
+        sequences.append(seq)
 
-# for seq_id, (chrom, start, end) in sequence_coordinates.items():
-#     #print(f"ID: {seq_id}, Chromosome: {chrom}, Start: {start}, End: {end}")
-#     seq = genome.fetch(chrom, start,  end)
-#     seq = seq.upper()
-#     #print(len(seq))
-#     #print(seq)
-#     measurements = bigwig_file.values(chrom, start, end)
-#     #print(len(measurements))
-#     data_2_add = pd.DataFrame({'seq_id': seq_id, 'sequence': [seq], 'measurements': [measurements]})
-#     sequence_measurement_dataframe = pd.concat([sequence_measurement_dataframe, data_2_add])
+    regions['sequence'] = sequences
+    regions["region"] = regions["chrom"] + ":" + regions["start"].astype(str) + "-" + regions["end"].astype(str)
+    #Sequences are saved to .parquet
+    regions.to_parquet("/scratch/st-cdeboer-1/iluthra/game_apis/RestAPI/new_game_dev/Evaluators/Full_track_evaluator/evaluator_data/enformer_borzoi_test_seqs.parquet", engine='pyarrow', compression='snappy')
 
-# sequence_measurement_dataframe.to_csv("/scratch/st-cdeboer-1/iluthra/game_apis/RestAPI/Full_track_evaluator/evaluator_data/ENCFF972GVB.tsv", index = False, sep = '\t')
+
+if __name__ == "__main__":
+    #Step 1:
+    filter_enformer_bed()
+    filter_borzoi_bed()
+
+    #Step 2 Use bedtools to intersect the files
+    # bedtools sort -i enformer_human_hg38_sequences_test196kb.bed > enformer_human_hg38_sequences_test196kb_sorted.bed
+
+    # bedtools merge -i enformer_human_hg38_sequences_test196kb_sorted.bed > enformer_human_hg38_sequences_test196kb_merged.bed
+
+    # wc -l enformer_human_hg38_sequences_test196kb_merged.bed
+
+    # 85 enformer_human_hg38_sequences_test196kb_merged.bed
+
+    # bedtools sort -i sequences_human_borzoi_test.bed > sequences_human_borzoi_test_sorted.bed
+
+    # bedtools merge -i sequences_human_borzoi_test_sorted.bed > sequences_human_borzoi_test_merged.bed
+
+    # wc -l sequences_human_borzoi_test_merged.bed
+
+    # 46 sequences_human_borzoi_test_merged.bed
+
+    # bedtools intersect -a enformer_human_hg38_sequences_test196kb_merged.bed -b sequences_human_borzoi_test_merged.bed > enformer_borzoi_test_merged.bed
+
+    #Step 3 - uncomment after step 1 and 2 are done
+    #pull_sequences_from_bed()
